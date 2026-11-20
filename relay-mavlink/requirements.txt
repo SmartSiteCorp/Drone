@@ -8,4 +8,8 @@ pymavlink
 python-socketio
 websocket-client
 python-dotenv
+opencv-python-headless
+airsim
+tornado==4.5.3
+imageio-ffmpeg>=0.5,<1
 # Ajoutez d'autres dépendances si le script utilise des modules supplémentaires
