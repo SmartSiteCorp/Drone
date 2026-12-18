@@ -17,6 +17,7 @@ from pymavlink import mavutil
 
 from command_handler import CommandHandler
 from camera_stream import CameraStream
+from manual_control import ManualControl
 
 
 # -----------------------------
@@ -46,6 +47,7 @@ VFR_MIN_INTERVAL_S = float(os.getenv("VFR_MIN_INTERVAL_S", "0.2"))     # 5 Hz
 sio = socketio.Client(reconnection=True, reconnection_attempts=0)
 command_handler: Optional[CommandHandler] = None
 camera_stream: Optional[CameraStream] = None
+manual_control: Optional[ManualControl] = None
 command_executor = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="cmd")
 
 @sio.event
@@ -65,6 +67,16 @@ def on_relay_command(data):
     else:
         print(f"[sio] relay:command reçu mais handler non initialisé: {data}")
 
+
+@sio.on("relay:control")
+def on_relay_control(data):
+    if manual_control:
+        manual_control.handle_control(data)
+
+@sio.on("relay:control:stop")
+def on_relay_control_stop(data):
+    if manual_control:
+        manual_control.handle_stop(data)
 
 @sio.on("relay:video:start")
 def on_video_start(data):
@@ -450,7 +462,7 @@ def consumer_socketio() -> None:
 # Main
 # -----------------------------
 def main() -> None:
-    global command_handler, camera_stream
+    global command_handler, camera_stream, manual_control
     
     if not DRONECONTROL_API_KEY:
         raise SystemExit("Missing DRONECONTROL_API_KEY env var")
@@ -479,6 +491,7 @@ def main() -> None:
     
     # Initialisation du gestionnaire de commandes
     command_handler = CommandHandler(mav, DRONE_ID)
+    manual_control = ManualControl(mav, DRONE_ID)
 
     # Connexion Socket.IO (auth via header)
     try:

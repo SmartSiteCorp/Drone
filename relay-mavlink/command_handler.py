@@ -62,13 +62,17 @@ class CommandHandler:
         match command:
             case "ARM":
                 self._arm_disarm(True)
+            case "ARM_FORCE":
+                self._arm_disarm(True, force=True)
             case "DISARM":
                 self._arm_disarm(False)
+            case "GUIDED" | "STABILIZE":
+                self._set_mode(command)
             case "SET_MODE":
                 if mode := params.get("mode"):
                     self._set_mode(mode)
             case "TAKEOFF":
-                altitude = params.get("altitude", 10)
+                altitude = params.get("altitude", 3)
                 self._takeoff(altitude)
             case "RTL":
                 self._rtl()
@@ -98,18 +102,20 @@ class CommandHandler:
             case _:
                 print(f"[command_handler] Commande inconnue: {command}")
     
-    def _arm_disarm(self, arm: bool) -> None:
-        """Arme ou désarme le drone."""
-        print(f"[command_handler] {'Armement' if arm else 'Désarmement'} du drone")
+    def _arm_disarm(self, arm: bool, force: bool = False) -> None:
+        """Arme ou désarme le drone (force=True contourne les contrôles PreArm)."""
+        label = "Armement forcé" if force else ("Armement" if arm else "Désarmement")
+        print(f"[command_handler] {label} du drone")
         self.mav.mav.command_long_send(
             self.mav.target_system,
             self.mav.target_component,
             mavutil.mavlink.MAV_CMD_COMPONENT_ARM_DISARM,
             0,
             1 if arm else 0,  # param1: 1=arm, 0=disarm
-            0, 0, 0, 0, 0, 0
+            21196 if force else 0,  # param2: 21196 = force (ArduPilot)
+            0, 0, 0, 0, 0
         )
-    
+
     def _set_mode(self, mode: str) -> None:
         """Change le mode de vol."""
         print(f"[command_handler] Changement de mode: {mode}")
@@ -129,6 +135,8 @@ class CommandHandler:
     
     def _takeoff(self, altitude: float) -> None:
         """Décollage à une altitude donnée (en mètres)."""
+        # ArduCopter n'accepte MAV_CMD_NAV_TAKEOFF qu'en mode GUIDED.
+        self._set_mode("GUIDED")
         print(f"[command_handler] Décollage à {altitude}m")
         self.mav.mav.command_long_send(
             self.mav.target_system,

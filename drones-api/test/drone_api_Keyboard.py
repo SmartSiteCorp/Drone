@@ -13,6 +13,8 @@ Une confirmation API de commande n'est pas une confirmation ArduPilot.
 """
 
 import argparse
+import collections
+import collections.abc
 import math
 import os
 import queue
@@ -22,6 +24,10 @@ import uuid
 from pathlib import Path
 
 os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
+
+# tornado 4.5.3 (requis par airsim) utilise collections.MutableMapping, retiré en Python 3.10.
+if not hasattr(collections, "MutableMapping"):
+    collections.MutableMapping = collections.abc.MutableMapping
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 try:
