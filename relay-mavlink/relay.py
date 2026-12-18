@@ -3,6 +3,12 @@ import time
 import threading
 import queue
 import concurrent.futures
+import collections
+import collections.abc
+
+if not hasattr(collections, "MutableMapping"):
+    collections.MutableMapping = collections.abc.MutableMapping
+
 from dotenv import load_dotenv
 from typing import Any, Dict, Optional, Tuple
 
@@ -10,6 +16,8 @@ import socketio
 from pymavlink import mavutil
 
 from command_handler import CommandHandler
+from camera_stream import CameraStream
+from manual_control import ManualControl
 
 
 # -----------------------------
@@ -22,6 +30,10 @@ DRONE_ID = os.getenv("DRONE_ID", "drone-01")
 
 DRONECONTROL_URL = os.getenv("DRONECONTROL_URL", "http://127.0.0.1:7281")
 DRONECONTROL_API_KEY = os.getenv("DRONECONTROL_API_KEY", "")  # clé relay (telemetry:write)
+MEDIAMTX_RTSP_URL = os.getenv("MEDIAMTX_RTSP_URL", "rtsp://127.0.0.1:8554")
+CAMERA_STREAM_HZ = float(os.getenv("CAMERA_STREAM_HZ", "10"))
+CAMERA_NAME = os.getenv("CAMERA_NAME", "down")
+CAMERA_VEHICLE_NAME = os.getenv("CAMERA_VEHICLE_NAME", "Copter")
 
 # fréquence max d'envoi (anti-spam)
 GPS_MIN_INTERVAL_S = float(os.getenv("GPS_MIN_INTERVAL_S", "0.2"))      # 5 Hz
@@ -34,6 +46,8 @@ VFR_MIN_INTERVAL_S = float(os.getenv("VFR_MIN_INTERVAL_S", "0.2"))     # 5 Hz
 # -----------------------------
 sio = socketio.Client(reconnection=True, reconnection_attempts=0)
 command_handler: Optional[CommandHandler] = None
+camera_stream: Optional[CameraStream] = None
+manual_control: Optional[ManualControl] = None
 command_executor = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="cmd")
 
 @sio.event
@@ -52,6 +66,28 @@ def on_relay_command(data):
         print(f"[sio] relay:command soumis pour traitement: {data}")
     else:
         print(f"[sio] relay:command reçu mais handler non initialisé: {data}")
+
+
+@sio.on("relay:control")
+def on_relay_control(data):
+    if manual_control:
+        manual_control.handle_control(data)
+
+@sio.on("relay:control:stop")
+def on_relay_control_stop(data):
+    if manual_control:
+        manual_control.handle_stop(data)
+
+@sio.on("relay:video:start")
+def on_video_start(data):
+    if camera_stream and isinstance(data, dict):
+        camera_stream.start(str(data.get("droneId", "")))
+
+
+@sio.on("relay:video:stop")
+def on_video_stop(data):
+    if camera_stream and isinstance(data, dict):
+        camera_stream.stop(str(data.get("droneId", "")))
 
 
 def sio_emit(event: str, payload: Dict[str, Any]) -> None:
@@ -426,7 +462,7 @@ def consumer_socketio() -> None:
 # Main
 # -----------------------------
 def main() -> None:
-    global command_handler
+    global command_handler, camera_stream, manual_control
     
     if not DRONECONTROL_API_KEY:
         raise SystemExit("Missing DRONECONTROL_API_KEY env var")
@@ -434,6 +470,18 @@ def main() -> None:
     print(f"[config] MAVLINK_ENDPOINT={MAVLINK_ENDPOINT}")
     print(f"[config] DRONECONTROL_URL={DRONECONTROL_URL}")
     print(f"[config] DRONE_ID={DRONE_ID}")
+    camera_stream = CameraStream(
+        media_server_url=MEDIAMTX_RTSP_URL,
+        api_key=DRONECONTROL_API_KEY,
+        drone_id=DRONE_ID,
+        camera_name=CAMERA_NAME,
+        vehicle_name=CAMERA_VEHICLE_NAME,
+        frequency_hz=CAMERA_STREAM_HZ,
+    )
+    print(
+        f"[camera] MediaMTX={MEDIAMTX_RTSP_URL}, "
+        f"camera={CAMERA_NAME}, vehicle={CAMERA_VEHICLE_NAME}"
+    )
 
     # Connexion MAVLink
     mav = mavutil.mavlink_connection(MAVLINK_ENDPOINT, baud=MAVLINK_BAUD, autoreconnect=True)
@@ -443,6 +491,7 @@ def main() -> None:
     
     # Initialisation du gestionnaire de commandes
     command_handler = CommandHandler(mav, DRONE_ID)
+    manual_control = ManualControl(mav, DRONE_ID)
 
     # Connexion Socket.IO (auth via header)
     try:
@@ -468,6 +517,8 @@ def main() -> None:
     except KeyboardInterrupt:
         print("\n[main] stopping...")
         stop_event.set()
+        if camera_stream:
+            camera_stream.stop(DRONE_ID)
         try:
             sio.disconnect()
         except Exception:
